@@ -1,0 +1,114 @@
+image:
+  repository: dpage/pgadmin4
+  tag: "9.19"
+  pullPolicy: IfNotPresent
+
+# Public URL of pgAdmin. Keycloak client needs <url>/oauth2/authorize as redirect URI.
+url: https://pgadmin.example.com
+
+# Internal admin user. It owns the shared servers from serverGroups.
+admin:
+  email: admin@example.com
+  # Existing secret with the admin password (mounted as file, only used for the internal login)
+  passwordSecret:
+    name: pgadmin-admin
+    key: password
+  # Allow the internal login next to Keycloak. Keep false in production.
+  internalLogin: false
+
+oidc:
+  name: keycloak
+  displayName: Keycloak
+  issuerUrl: https://keycloak.example.com/realms/demo
+  clientId: pgadmin
+  # Existing secret with the OIDC client secret
+  clientSecret:
+    name: pgadmin-oidc
+    key: client-secret
+  usernameClaim: email
+  # Claim with the Keycloak group names (group membership mapper, full path off).
+  # Only members of one of the serverGroups below can log in, and they only see
+  # the shared servers of their groups.
+  groupsClaim: groups
+
+# Each group name must match a Keycloak group. Servers are shared by the admin
+# user and only visible to users whose groups claim contains the group name.
+serverGroups:
+  - name: pgadmin-readonly
+    servers:
+      - name: Postgres (read-only)
+        host: postgres-rw.databases.svc
+        port: 5432
+        maintenanceDB: app
+        username: db_readonly
+        # Key in the dbCredentials secret holding this user's password
+        passwordKey: db_readonly
+        sslMode: require
+  - name: pgadmin-write
+    servers:
+      - name: Postgres (write)
+        host: postgres-rw.databases.svc
+        port: 5432
+        maintenanceDB: app
+        username: db_write
+        passwordKey: db_write
+        sslMode: require
+
+# Database passwords, mounted as files and read by pgAdmin via
+# SERVER_PASSEXEC_COMMANDS. They never appear in env vars or the config.
+dbCredentials:
+  secretName: pgadmin-db-creds
+  # Sync the secret from a secret store with the External Secrets Operator.
+  # If disabled, create the secret yourself (see README).
+  externalSecret:
+    enabled: true
+    refreshInterval: 1h
+    secretStoreRef:
+      kind: ClusterSecretStore
+      name: vault
+    data:
+      - secretKey: db_readonly
+        remoteRef:
+          key: pgadmin/db
+          property: readonly
+      - secretKey: db_write
+        remoteRef:
+          key: pgadmin/db
+          property: write
+
+# pgAdmin's own data (users, preferences, servers) lives in PostgreSQL instead of
+# SQLite on a volume. /var/lib/pgadmin is an emptyDir and only holds sessions.
+# If disabled, SQLite in the emptyDir is used and everything except the servers
+# from serverGroups is lost on every pod restart.
+configDatabase:
+  enabled: true
+  # Existing secret with a SQLAlchemy URI, e.g. postgresql://pgadmin:pw@host:5432/pgadmin
+  # (the "uri" key of a CloudNativePG app secret works as is)
+  uriSecret:
+    name: pgadmin-configdb
+    key: uri
+
+service:
+  port: 80
+
+# Gateway API route. TLS is terminated at the referenced Gateway.
+httpRoute:
+  enabled: true
+  hostnames:
+    - pgadmin.example.com
+  parentRefs:
+    - name: main-gateway
+      namespace: gateway-system
+      sectionName: https
+
+networkPolicy:
+  enabled: true
+  # Namespace of the Gateway's data plane (Envoy/Cilium/... pods)
+  allowFromNamespace: gateway-system
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi

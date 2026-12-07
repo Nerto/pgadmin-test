@@ -1,0 +1,58 @@
+{{- $issuer := .Values.oidc.issuerUrl | trimSuffix "/" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pgadmin.fullname" . }}
+  labels:
+    {{- include "pgadmin.labels" . | nindent 4 }}
+data:
+  servers.json: |
+    {{- include "pgadmin.serversJson" . | nindent 4 }}
+  config_local.py: |
+    import os
+
+    AUTHENTICATION_SOURCES = {{ if .Values.admin.internalLogin }}['oauth2', 'internal']{{ else }}['oauth2']{{ end }}
+    OAUTH2_AUTO_CREATE_USER = True
+    {{- if .Values.configDatabase.enabled }}
+
+    # pgAdmin's own data in PostgreSQL (no volume needed)
+    with open('{{ include "pgadmin.configDbPath" . }}/{{ .Values.configDatabase.uriSecret.key }}') as f:
+        CONFIG_DATABASE_URI = f.read().strip()
+    {{- end }}
+    MASTER_PASSWORD_REQUIRED = False
+
+    # Running behind the Gateway
+    PROXY_X_FOR_COUNT = 1
+    PROXY_X_PROTO_COUNT = 1
+    PROXY_X_HOST_COUNT = 1
+
+    OAUTH2_CONFIG = [{
+        'OAUTH2_NAME': {{ .Values.oidc.name | squote }},
+        'OAUTH2_DISPLAY_NAME': {{ .Values.oidc.displayName | squote }},
+        'OAUTH2_CLIENT_ID': {{ .Values.oidc.clientId | squote }},
+        'OAUTH2_CLIENT_SECRET': os.environ['PGADMIN_OIDC_CLIENT_SECRET'],
+        'OAUTH2_SERVER_METADATA_URL': '{{ $issuer }}/.well-known/openid-configuration',
+        'OAUTH2_TOKEN_URL': '{{ $issuer }}/protocol/openid-connect/token',
+        'OAUTH2_AUTHORIZATION_URL': '{{ $issuer }}/protocol/openid-connect/auth',
+        'OAUTH2_API_BASE_URL': '{{ $issuer }}/protocol/openid-connect/',
+        'OAUTH2_USERINFO_ENDPOINT': 'userinfo',
+        'OAUTH2_SCOPE': 'openid email profile',
+        'OAUTH2_USERNAME_CLAIM': {{ .Values.oidc.usernameClaim | squote }},
+        'OAUTH2_ICON': 'fa-key',
+        # Only members of one of the server groups may log in
+        'OAUTH2_ADDITIONAL_CLAIMS': {
+            {{ .Values.oidc.groupsClaim | squote }}: [{{ range $i, $g := .Values.serverGroups }}{{ if $i }}, {{ end }}{{ $g.name | squote }}{{ end }}],
+        },
+        # Shared servers are only visible if their server group name is in this claim
+        'OAUTH2_SERVER_GROUP_CLAIM': {{ .Values.oidc.groupsClaim | squote }},
+    }]
+
+    # Named commands referenced by "PasswordExecCommand" in servers.json.
+    # Each reads one key of the mounted dbCredentials secret (no shell involved).
+    SERVER_PASSEXEC_COMMANDS = {
+    {{- range $group := .Values.serverGroups }}
+    {{- range $s := $group.servers }}
+        {{ $s.passwordKey | squote }}: ['cat', '{{ include "pgadmin.dbCredentialsPath" $ }}/{{ $s.passwordKey }}'],
+    {{- end }}
+    {{- end }}
+    }

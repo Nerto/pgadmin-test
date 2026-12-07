@@ -1,0 +1,37 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Keycloak DB",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "keycloak",
+      "Username": "keycloak",
+      "SSLMode": "prefer"
+    },
+    "2": {
+      "Name": "Postgres (read-only)",
+      "Group": "pgadmin-readonly",
+      "Shared": true,
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "keycloak",
+      "Username": "db_readonly",
+      "SharedUsername": "db_readonly",
+      "PasswordExecCommand": "db_readonly",
+      "SSLMode": "prefer"
+    },
+    "3": {
+      "Name": "Postgres (write)",
+      "Group": "pgadmin-write",
+      "Shared": true,
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "keycloak",
+      "Username": "db_write",
+      "SharedUsername": "db_write",
+      "PasswordExecCommand": "db_write",
+      "SSLMode": "prefer"
+    }
+  }
+}
